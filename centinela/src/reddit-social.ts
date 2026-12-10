@@ -1128,7 +1128,7 @@ async function arcticJson<T>(url: string): Promise<T> {
   const res = await fetch(url, {
     headers: {
       Accept: "application/json",
-      "User-Agent": "Centinela/1.6.27 (+https://github.com/Nahte-entprs/market-sentinel)",
+      "User-Agent": "Centinela/1.6.28 (+https://github.com/Nahte-entprs/market-sentinel)",
     },
     signal: AbortSignal.timeout(20000),
   });
@@ -1137,6 +1137,35 @@ async function arcticJson<T>(url: string): Promise<T> {
     throw new Error(`archivo ${res.status}`);
   }
   return (await res.json()) as T;
+}
+
+const LOUNGE_BROWSER = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36";
+const LOUNGE_MIRRORS = ["https://redlib.zanity.net"];
+
+async function findLoungeOnMirror(): Promise<{ id: string; title?: string } | undefined> {
+  const now = Math.floor(Date.now() / 1000);
+  for (const base of LOUNGE_MIRRORS) {
+    const res = await fetch(`${base}/r/pennystocks/new`, {
+      headers: { Accept: "text/html", "User-Agent": LOUNGE_BROWSER },
+      signal: AbortSignal.timeout(18000),
+      redirect: "follow",
+    });
+    if (!res.ok) {
+      await discardBody(res);
+      continue;
+    }
+    const html = await res.text();
+    const re = /<span class="created" title="([^"]+)"[\s\S]{0,2500}?href="\/r\/pennystocks\/comments\/([a-z0-9]+)\/the_lounge\/"/gi;
+    let best: { id: string; title?: string; created: number } | undefined;
+    for (const match of html.matchAll(re)) {
+      const created = Math.floor(Date.parse(match[1] ?? "") / 1000);
+      const id = match[2] ?? "";
+      if (!id || !(created >= now - LOUNGE_THREAD_SEC)) continue;
+      if (!best || created > best.created) best = { id, title: "The Lounge", created };
+    }
+    if (best) return best;
+  }
+  return undefined;
 }
 
 async function findLoungeThread(): Promise<{ id: string; title?: string } | undefined> {
@@ -1154,6 +1183,15 @@ async function findLoungeThread(): Promise<{ id: string; title?: string } | unde
   } catch (err) {
     console.warn(`[lounge] hilo: ${(err as Error).message}`);
   }
+  try {
+    const mirrored = await findLoungeOnMirror();
+    if (mirrored?.id) {
+      loungeThreadCache = { id: mirrored.id, title: mirrored.title, at: Date.now() };
+      return loungeThreadCache;
+    }
+  } catch (err) {
+    console.warn(`[lounge] hilo espejo: ${(err as Error).message}`);
+  }
   if (loungeThreadCache && Date.now() - loungeThreadCache.at < 6 * 3600_000) return loungeThreadCache;
   return undefined;
 }
@@ -1166,9 +1204,6 @@ type ArcticComment = {
   created_utc?: number;
   stickied?: boolean;
 };
-
-const LOUNGE_BROWSER = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36";
-const LOUNGE_MIRRORS = ["https://redlib.zanity.net"];
 
 function loungeEntity(n: number) {
   if (!Number.isFinite(n) || n < 0 || n > 0x10ffff) return "";
@@ -1190,7 +1225,7 @@ function decodeLoungeHtml(text: string) {
 
 /** Redlib renders the thread when www.reddit.com answers 403 to /comments/.json. */
 function absorbRedlib(html: string, threadId: string, into: Map<string, LoungeNode>) {
-  const token = /<div id="([a-z0-9]+)" class="comment\b[^"]*">|<blockquote class="replies">|<\/blockquote>/g;
+  const token = /<div id="([a-z0-9]+)" class="comment\b[^"]*"[^>]*>|<blockquote class="replies">|<\/blockquote>/g;
   const stack: string[] = [];
   let current = "";
   let match: RegExpExecArray | null;
@@ -1358,7 +1393,7 @@ export async function collectLoungeNotices(): Promise<{ note: string; notices: L
     absorbArctic(archived.data ?? [], map);
   } catch (err) {
     console.warn(`[lounge] archivo: ${(err as Error).message}`);
-    if (source !== "reddit") source = `${source} · archivo sin respuesta`;
+    if (!map.size && source !== "reddit") source = `${source} · archivo sin respuesta`;
   }
   const newest = Math.max(0, ...[...map.values()].map((node) => node.created));
   const until = newest > 0 ? ` · hasta ${loungeClock(newest)}` : "";
@@ -1379,19 +1414,21 @@ export async function collectLoungeNotices(): Promise<{ note: string; notices: L
     }
   }
 
-  const ordered = [...map.values()].filter((node) => node.created > arm).sort((a, b) => a.created - b.created);
+  const ordered = [...map.values()]
+    .filter((node) => node.created > arm || (arm > 0 && !seen.has(node.id) && node.created > 0))
+    .sort((a, b) => a.created - b.created);
   const notices: LoungeNotice[] = [];
   let advanced = arm;
   for (const node of ordered) {
     if (seen.has(node.id)) {
-      advanced = node.created;
+      if (node.created > advanced) advanced = node.created;
       continue;
     }
     const gone = !node.body.trim() || node.body === "[deleted]" || node.body === "[removed]";
     const bot = node.author === "AutoModerator" || node.stickied;
     if (gone || bot) {
       rememberLounge(threadId, node);
-      advanced = node.created;
+      if (node.created > advanced) advanced = node.created;
       continue;
     }
     if (notices.length >= LOUNGE_PACE) break;
@@ -1412,7 +1449,7 @@ export async function collectLoungeNotices(): Promise<{ note: string; notices: L
       url: `https://www.reddit.com/r/pennystocks/comments/${threadId}/_/${node.id}/`,
     });
     rememberLounge(threadId, node);
-    advanced = node.created;
+    if (node.created > advanced) advanced = node.created;
   }
   setMeta("lounge_thread", threadId);
   if (advanced > 0) setMeta("lounge_cursor", String(advanced));
