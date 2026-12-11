@@ -562,13 +562,27 @@ static void on_chart_draw(lv_event_t *e) {
 
 static int tape_index() {
   int n = tape_count();
-  if (n <= 0) return 0;
+  if (n <= 0) {
+    pinned[0] = 0;
+    return 0;
+  }
   if (pinned[0]) {
     for (int i = 0; i < n; i++) {
       const TapeRow *row = tape_at(i);
       if (row && strcmp(row->symbol, pinned) == 0) return i;
     }
-    return 0;
+    char next[12];
+    if (tape_successor(pinned, next, sizeof next)) {
+      for (int i = 0; i < n; i++) {
+        const TapeRow *row = tape_at(i);
+        if (row && strcmp(row->symbol, next) == 0) {
+          strncpy(pinned, next, sizeof pinned - 1);
+          pinned[sizeof pinned - 1] = 0;
+          return i;
+        }
+      }
+    }
+    pinned[0] = 0;
   }
   const TapeRow *row = tape_at(0);
   if (row) {

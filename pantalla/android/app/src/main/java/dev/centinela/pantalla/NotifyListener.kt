@@ -7,8 +7,9 @@ import androidx.core.content.ContextCompat
 
 class NotifyListener : NotificationListenerService() {
     override fun onNotificationPosted(sbn: StatusBarNotification) {
-        if (!Prefs.enabled(this)) return
         val item = NoticeParser.from(sbn) ?: return
+        Inbox.add(this, item)
+        if (!Prefs.enabled(this)) return
         if (!QueueStore.enqueue(this, sbn.key, item)) return
         try {
             ContextCompat.startForegroundService(this, Intent(this, BridgeService::class.java))

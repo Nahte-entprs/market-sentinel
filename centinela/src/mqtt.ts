@@ -52,6 +52,8 @@ export async function startMqtt(handlers: {
   onTickerDraft: (s: string) => void;
   onAddIdea: (title: string, claim: string, factor: string) => void;
   onRunJob: (id: string) => void;
+  onLiveUpsert: (raw: string) => void;
+  onLiveRemove: (symbol: string) => void;
   onReady?: () => void;
   drafts: MqttDrafts;
 }) {
@@ -100,6 +102,8 @@ export async function startMqtt(handlers: {
     if (topic.startsWith(`${PREFIX}/cmd/run/`)) {
       handlers.onRunJob(topic.slice(`${PREFIX}/cmd/run/`.length));
     }
+    if (topic === `${PREFIX}/cmd/live_upsert`) handlers.onLiveUpsert(msg);
+    if (topic === `${PREFIX}/cmd/live_remove`) handlers.onLiveRemove(msg);
   });
   client.on("error", (err) => console.error("[mqtt]", err.message));
   client.on("offline", () => {

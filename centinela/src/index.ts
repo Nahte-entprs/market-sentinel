@@ -1,8 +1,8 @@
-import { seedIfNeeded, addIdea, addTicker, upsertTicker, removeTicker, moveTicker, getTicker, parseCategory } from "./universe.ts";
+import { seedIfNeeded, addIdea, addTicker, upsertTicker, removeTicker, moveTicker, getTicker, listTickersByCategory, parseCategory } from "./universe.ts";
 import { startScheduler, runJob, listJobs } from "./jobs.ts";
 import { startMqtt, publishTextState } from "./mqtt.ts";
 import { startApi, drafts } from "./api.ts";
-import { publishCarteraState } from "./portfolio.ts";
+import { publishCarteraState, publishLiveTape } from "./portfolio.ts";
 import { refreshSymbolSoon, symbolsToRenew } from "./quotes.ts";
 import { config } from "./config.ts";
 import { startPulse } from "./pulse.ts";
@@ -20,6 +20,24 @@ function refreshCartera() {
   } catch (e) {
     console.error("[cartera]", (e as Error).message);
   }
+}
+
+const LIVE_CAP = 8;
+
+function publishTapeNow() {
+  try {
+    publishLiveTape();
+  } catch (e) {
+    console.error("[cinta]", (e as Error).message);
+  }
+  refreshCartera();
+}
+
+function liveLevel(raw: unknown) {
+  if (raw == null || raw === "") return 0;
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  return n;
 }
 
 await startMqtt({
@@ -90,6 +108,41 @@ await startMqtt({
   },
   onRunJob: (id) => {
     void runJob(id);
+  },
+  onLiveUpsert: (raw) => {
+    try {
+      const body = JSON.parse(raw) as { symbol?: unknown; level?: unknown };
+      const symbol = String(body.symbol ?? "").trim();
+      if (!/^[A-Z.]{1,8}$/.test(symbol.toUpperCase())) {
+        console.error("[ticker] símbolo inválido");
+        return;
+      }
+      const existing = getTicker(symbol);
+      const already = existing?.enabled === 1 && existing.category === "live";
+      if (!already && listTickersByCategory("live").length >= LIVE_CAP) {
+        console.error(`[ticker] ${symbol.toUpperCase()} no entra: la lista en vivo ya tiene ${LIVE_CAP}`);
+        return;
+      }
+      const saved = upsertTicker({
+        symbol,
+        category: "live",
+        tapeLevel: liveLevel(body.level),
+      });
+      publishTapeNow();
+      if (!already) refreshSymbolSoon(saved, publishTapeNow);
+    } catch (e) {
+      console.error("[ticker]", (e as Error).message);
+    }
+  },
+  onLiveRemove: (raw) => {
+    const symbol = raw.trim();
+    if (!symbol) return;
+    try {
+      removeTicker(symbol);
+      publishTapeNow();
+    } catch (e) {
+      console.error("[ticker]", (e as Error).message);
+    }
   },
   onReady: refreshCartera,
   drafts,

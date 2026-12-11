@@ -27,7 +27,7 @@ class BridgeService : Service() {
         startFg("Conectando con la pantalla")
         StatusHub.listen(listener)
         BleLink.kick()
-        TapePoller.start(this)
+        TapePoller.start(this, "bridge", awake = true)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -37,7 +37,7 @@ class BridgeService : Service() {
 
     override fun onDestroy() {
         StatusHub.unlisten(listener)
-        TapePoller.stop()
+        TapePoller.stop("bridge")
         BleLink.stop()
         super.onDestroy()
     }

@@ -8,6 +8,8 @@ static constexpr int TAPE_MAX = 8;
 static TapeRow rows[TAPE_MAX];
 static uint32_t seen_ms[TAPE_MAX];
 static int count = 0;
+static char drop_symbol[12] = "";
+static char drop_next[12] = "";
 
 static void copy_field(char *dst, size_t cap, const char *src) {
   if (!src) src = "";
@@ -19,6 +21,31 @@ int tape_apply(const char *line) {
   JsonDocument doc;
   if (deserializeJson(doc, line)) return 0;
   const char *op = doc["op"] | "";
+  if (strcmp(op, "drop") == 0) {
+    const char *symbol = doc["symbol"] | "";
+    if (!symbol[0] || strlen(symbol) > 8) return -1;
+    int at = -1;
+    for (int i = 0; i < count; i++) {
+      if (strcmp(rows[i].symbol, symbol) == 0) at = i;
+    }
+    if (at >= 0) {
+      int neighbor = at + 1 < count ? at + 1 : at - 1;
+      copy_field(drop_symbol, sizeof drop_symbol, symbol);
+      if (neighbor >= 0) copy_field(drop_next, sizeof drop_next, rows[neighbor].symbol);
+      else drop_next[0] = 0;
+    }
+    int kept = 0;
+    for (int i = 0; i < count; i++) {
+      if (strcmp(rows[i].symbol, symbol) == 0) continue;
+      if (kept != i) {
+        rows[kept] = rows[i];
+        seen_ms[kept] = seen_ms[i];
+      }
+      kept++;
+    }
+    count = kept;
+    return 1;
+  }
   if (strcmp(op, "quote") != 0) return 0;
   const char *symbol = doc["symbol"] | "";
   if (!symbol[0] || strlen(symbol) > 8) return -1;
@@ -94,6 +121,12 @@ int tape_apply(const char *line) {
     n++;
   }
   rows[at].n = (uint8_t)n;
+  return 1;
+}
+
+int tape_successor(const char *symbol, char *next, size_t cap) {
+  if (!symbol || !symbol[0] || strcmp(symbol, drop_symbol) != 0 || !drop_next[0]) return 0;
+  copy_field(next, cap, drop_next);
   return 1;
 }
 

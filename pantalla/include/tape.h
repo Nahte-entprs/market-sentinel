@@ -1,9 +1,13 @@
 #pragma once
 
+#include <stddef.h>
 #include <stdint.h>
 
-// 1 = cotización aplicada, 0 = no es una cotización, -1 = línea inválida.
+// 1 = la cinta cambió, 0 = no es una cotización, -1 = línea inválida.
 int tape_apply(const char *line);
+
+// Si `symbol` fue el último en quitarse, copia el que quedó al lado. 1 = hay sucesor.
+int tape_successor(const char *symbol, char *next, size_t cap);
 
 static constexpr int TAPE_SLOTS = 96;
 
